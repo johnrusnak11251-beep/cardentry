@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Card Entry</title>
+  <script src="https://js.stripe.com/v3/"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #f2f2f7;
+      font-family: -apple-system, system-ui, sans-serif;
+    }
+
+    .box {
+      margin-bottom: 12px;
+      padding: 14px;
+      border-radius: 12px;
+      background: #fff;
+    }
+
+    label {
+      display: block;
+      margin-bottom: 6px;
+      color: #555;
+      font-size: 13px;
+    }
+
+    input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      font-size: 17px;
+    }
+
+    button {
+      width: 100%;
+      padding: 16px;
+      border: 0;
+      border-radius: 12px;
+      background: #635bff;
+      color: #fff;
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    button:disabled {
+      opacity: 0.65;
+    }
+
+    #out {
+      display: none;
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #e8e8ff;
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <label for="num">Card number</label>
+    <div id="num"></div>
+  </div>
+  <div class="box">
+    <label for="exp">Expiry</label>
+    <div id="exp"></div>
+  </div>
+  <div class="box">
+    <label for="zip">ZIP</label>
+    <input id="zip" inputmode="numeric" autocomplete="postal-code">
+  </div>
+  <button id="pay" type="button">Get Payment Method</button>
+  <div id="out" role="status" aria-live="polite"></div>
+
+  <script>
+    const stripe = Stripe('pk_live_51ROoCtHXdunDNYW8jxicaYDZ5tOvGe3puisKVkeGp35PJXkXkLckHd4pMvsl8xNb1OpWCCl51uZ4cn5yyQVrdbzs00wCPduZEN');
+    const elements = stripe.elements();
+    const cardNumber = elements.create('cardNumber', {
+      style: { base: { fontSize: '17px' } }
+    });
+    const cardExpiry = elements.create('cardExpiry', {
+      style: { base: { fontSize: '17px' } }
+    });
+    const button = document.getElementById('pay');
+    const output = document.getElementById('out');
+
+    cardNumber.mount('#num');
+    cardExpiry.mount('#exp');
+
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      output.style.display = 'block';
+      output.textContent = 'Working...';
+
+      try {
+        const { paymentMethod, error } = await stripe.createPaymentMethod({
+          type: 'card',
+          card: cardNumber,
+          billing_details: {
+            address: {
+              postal_code: document.getElementById('zip').value,
+              country: 'US'
+            }
+          }
+        });
+
+        if (error) {
+          output.textContent = `ERROR: ${error.message}`;
+          return;
+        }
+
+        output.textContent = paymentMethod.id;
+      } catch (error) {
+        output.textContent = `ERROR: ${error.message || 'Unable to create a payment method.'}`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
