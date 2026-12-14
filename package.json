@@ -1,0 +1,11 @@
+{
+  "name": "cardentry",
+  "private": true,
+  "scripts": {
+    "dev": "npx vercel dev",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "stripe": "^23.3.0"
+  }
+}

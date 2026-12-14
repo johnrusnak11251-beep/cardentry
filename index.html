@@ -62,18 +62,6 @@
       opacity: 0.65;
     }
 
-    #copy {
-      display: none;
-      margin-top: 10px;
-      background: #1c1c1e;
-    }
-
-    #clear {
-      display: none;
-      margin-top: 8px;
-      background: #8e8e93;
-    }
-
     #out {
       display: none;
       margin-top: 16px;
@@ -126,11 +114,13 @@
       </div>
     </div>
   </div>
-  <button id="pay" type="button" disabled>Get Payment Method</button>
+  <div class="box">
+    <label for="amount">Amount (USD)</label>
+    <input id="amount" type="number" inputmode="decimal" min="0.50" max="1000" step="0.01" value="1.00">
+    <div id="note">Minimum $0.50; maximum $1,000.00 per payment.</div>
+  </div>
+  <button id="pay" type="button" disabled>Charge $1.00</button>
   <div id="out" role="status" aria-live="polite"></div>
-  <button id="copy" type="button">Copy ID</button>
-  <button id="clear" type="button">Clear saved ID</button>
-  <div id="note"></div>
 
   <script>
     const stripe = Stripe('pk_live_51ROoCtHXdunDNYW8jxicaYDZ5tOvGe3puisKVkeGp35PJXkXkLckHd4pMvsl8xNb1OpWCCl51uZ4cn5yyQVrdbzs00wCPduZEN');
@@ -143,10 +133,9 @@
     });
     const $ = id => document.getElementById(id);
     const button = $('pay');
-    const copyButton = $('copy');
-    const clearButton = $('clear');
     const output = $('out');
-    const note = $('note');
+    const minimumAmountCents = 50;
+    const maximumAmountCents = 100000;
 
     cardNumber.mount('#num');
     cardExpiry.mount('#exp');
@@ -154,11 +143,22 @@
     let busy = false;
     let cardNumberComplete = false;
     let cardExpiryComplete = false;
+    const parseAmountCents = value => {
+      const amount = Number(value);
+      if (!Number.isFinite(amount) || !/^\d+(?:\.\d{1,2})?$/.test(value.trim())) return null;
+      const cents = Math.round(amount * 100);
+      return Number.isSafeInteger(cents) ? cents : null;
+    };
     const addressIsValid = () =>
       $('zip').value.trim().length >= 3 &&
       $('country').value.trim().length === 2;
     const syncButton = () => {
-      button.disabled = busy || !cardNumberComplete || !cardExpiryComplete || !addressIsValid();
+      const amountCents = parseAmountCents($('amount').value);
+      const amountIsValid = amountCents >= minimumAmountCents && amountCents <= maximumAmountCents;
+      button.disabled = busy || !cardNumberComplete || !cardExpiryComplete || !addressIsValid() || !amountIsValid;
+      button.textContent = amountIsValid
+        ? `Charge $${(amountCents / 100).toFixed(2)}`
+        : 'Enter a valid amount';
     };
 
     cardNumber.on('change', event => {
@@ -169,63 +169,17 @@
       cardExpiryComplete = event.complete && !event.error;
       syncButton();
     });
-    ['zip', 'country'].forEach(id => $(id).addEventListener('input', syncButton));
-
-    const showPaymentMethod = (id, restored, storageWarning = false) => {
-      output.style.display = 'block';
-      output.textContent = id;
-      copyButton.style.display = 'block';
-      clearButton.style.display = storageWarning ? 'none' : 'block';
-      note.textContent = storageWarning
-        ? 'Payment method created, but this browser could not save it for later.'
-        : restored
-          ? 'Restored from last time.'
-          : 'Payment method ID created. No card details are stored on this page.';
-    };
-
-    try {
-      const lastPaymentMethod = localStorage.getItem('lastPm');
-      if (lastPaymentMethod) showPaymentMethod(lastPaymentMethod, true);
-    } catch {
-      note.textContent = 'Could not restore the last payment method from this browser.';
-    }
-
-    copyButton.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(output.textContent);
-        copyButton.textContent = 'Copied';
-      } catch {
-        copyButton.textContent = 'Select and copy manually';
-      }
-      setTimeout(() => {
-        copyButton.textContent = 'Copy ID';
-      }, 1500);
-    });
-
-    clearButton.addEventListener('click', () => {
-      let storageCleared = true;
-      try {
-        localStorage.removeItem('lastPm');
-      } catch {
-        storageCleared = false;
-      }
-      output.style.display = 'none';
-      copyButton.style.display = 'none';
-      clearButton.style.display = 'none';
-      note.textContent = storageCleared
-        ? 'Cleared.'
-        : 'ID hidden, but could not clear it from this browser.';
-    });
+    ['zip', 'country', 'amount'].forEach(id => $(id).addEventListener('input', syncButton));
 
     button.addEventListener('click', async () => {
       busy = true;
       syncButton();
       output.style.display = 'block';
-      copyButton.style.display = 'none';
       output.textContent = 'Working...';
 
       try {
-        const { paymentMethod, error } = await stripe.createPaymentMethod({
+        const amountCents = parseAmountCents($('amount').value);
+        const { paymentMethod, error: paymentMethodError } = await stripe.createPaymentMethod({
           type: 'card',
           card: cardNumber,
           billing_details: {
@@ -239,25 +193,47 @@
             }
           }
         });
+        if (paymentMethodError) throw new Error(paymentMethodError.message);
 
-        if (error) {
-          output.textContent = `ERROR: ${error.message}`;
-          return;
+        const response = await fetch('/api/charge', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': crypto.randomUUID()
+          },
+          body: JSON.stringify({
+            amount: $('amount').value,
+            paymentMethodId: paymentMethod.id
+          })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || 'Unable to start payment.');
         }
 
-        let storageWarning = false;
-        try {
-          localStorage.setItem('lastPm', paymentMethod.id);
-        } catch {
-          storageWarning = true;
+        let paymentStatus = data.status;
+        if (paymentStatus === 'requires_action') {
+          if (!data.client_secret) throw new Error('Stripe did not return a client secret for authentication.');
+          const { paymentIntent, error } = await stripe.handleNextAction({
+            clientSecret: data.client_secret
+          });
+          if (error) throw new Error(error.message);
+          paymentStatus = paymentIntent.status;
         }
-        showPaymentMethod(paymentMethod.id, false, storageWarning);
+
+        if (paymentStatus === 'succeeded') {
+          output.textContent = `Payment successful: $${(amountCents / 100).toFixed(2)} USD.`;
+        } else if (data.error) {
+          output.textContent = `Payment ${paymentStatus}: ${data.error}`;
+        } else {
+          output.textContent = `Payment status: ${paymentStatus}.`;
+        }
         cardNumber.clear();
         cardExpiry.clear();
         cardNumberComplete = false;
         cardExpiryComplete = false;
       } catch (error) {
-        output.textContent = `ERROR: ${error.message || 'Unable to create a payment method.'}`;
+        output.textContent = `ERROR: ${error.message || 'Unable to complete payment.'}`;
       } finally {
         busy = false;
         syncButton();
