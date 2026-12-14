@@ -68,6 +68,12 @@
       background: #1c1c1e;
     }
 
+    #clear {
+      display: none;
+      margin-top: 8px;
+      background: #8e8e93;
+    }
+
     #out {
       display: none;
       margin-top: 16px;
@@ -123,6 +129,7 @@
   <button id="pay" type="button" disabled>Get Payment Method</button>
   <div id="out" role="status" aria-live="polite"></div>
   <button id="copy" type="button">Copy ID</button>
+  <button id="clear" type="button">Clear saved ID</button>
   <div id="note"></div>
 
   <script>
@@ -137,6 +144,7 @@
     const $ = id => document.getElementById(id);
     const button = $('pay');
     const copyButton = $('copy');
+    const clearButton = $('clear');
     const output = $('out');
     const note = $('note');
 
@@ -167,6 +175,7 @@
       output.style.display = 'block';
       output.textContent = id;
       copyButton.style.display = 'block';
+      clearButton.style.display = storageWarning ? 'none' : 'block';
       note.textContent = storageWarning
         ? 'Payment method created, but this browser could not save it for later.'
         : restored
@@ -191,6 +200,21 @@
       setTimeout(() => {
         copyButton.textContent = 'Copy ID';
       }, 1500);
+    });
+
+    clearButton.addEventListener('click', () => {
+      let storageCleared = true;
+      try {
+        localStorage.removeItem('lastPm');
+      } catch {
+        storageCleared = false;
+      }
+      output.style.display = 'none';
+      copyButton.style.display = 'none';
+      clearButton.style.display = 'none';
+      note.textContent = storageCleared
+        ? 'Cleared.'
+        : 'ID hidden, but could not clear it from this browser.';
     });
 
     button.addEventListener('click', async () => {
