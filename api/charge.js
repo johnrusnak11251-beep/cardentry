@@ -37,8 +37,7 @@ function buildPaymentIntentParams(amount, paymentMethodId) {
     amount,
     currency: 'usd',
     payment_method: paymentMethodId,
-    confirm: true,
-    payment_method_types: ['card']
+    confirm: true
   };
 }
 
