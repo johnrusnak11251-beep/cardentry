@@ -23,6 +23,10 @@ test('confirms a card PaymentIntent using the client-created PaymentMethod', () 
     currency: 'usd',
     payment_method: 'pm_test123',
     confirm: true,
+    automatic_payment_methods: {
+      enabled: true,
+      allow_redirects: 'never'
+    },
     return_url: 'https://cardentry-peach.vercel.app/'
   });
 });

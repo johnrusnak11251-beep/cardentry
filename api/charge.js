@@ -38,6 +38,10 @@ function buildPaymentIntentParams(amount, paymentMethodId) {
     currency: 'usd',
     payment_method: paymentMethodId,
     confirm: true,
+    automatic_payment_methods: {
+      enabled: true,
+      allow_redirects: 'never'
+    },
     return_url: 'https://cardentry-peach.vercel.app/'
   };
 }
