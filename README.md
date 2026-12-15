@@ -1,8 +1,7 @@
 # Card Entry
 
 Card-entry page with a Vercel serverless endpoint that creates and confirms Stripe
-PaymentIntents. Stripe.js creates a PaymentMethod from Stripe Elements in the
-browser; the server receives its ID and never handles raw card details.
+PaymentIntents using server-submitted card details. The CVC field is optional.
 
 ## Configure Vercel
 
@@ -21,3 +20,8 @@ the submitted dollar string to integer cents and independently enforces this
 range. It only accepts same-origin JSON POST requests. Stripe.js handles
 additional card authentication, such as 3D Secure, when Stripe returns
 `requires_action`.
+
+This deployment sends raw card numbers (and optional CVC) through the Vercel
+function. Use this mode only with the required PCI DSS Level 1 compliance and
+Stripe approval for raw card-data API access. Never log or persist card numbers
+or CVC values.

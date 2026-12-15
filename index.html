@@ -81,12 +81,15 @@
 </head>
 <body>
   <div class="box">
-    <label for="num">Card number</label>
-    <div id="num"></div>
+    <label for="card-number">Card number</label>
+    <input id="card-number" inputmode="numeric" maxlength="19" autocomplete="cc-number">
   </div>
   <div class="box">
-    <label for="exp">Expiry</label>
-    <div id="exp"></div>
+    <label for="card-expiry">Expiry</label>
+    <input id="card-expiry" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp">
+    <div style="height:10px"></div>
+    <label for="cvc">CVC (optional)</label>
+    <input id="cvc" inputmode="numeric" maxlength="4" autocomplete="cc-csc">
   </div>
   <div class="box">
     <label for="name">Name on card</label>
@@ -124,25 +127,16 @@
 
   <script>
     const stripe = Stripe('pk_live_51ROoCtHXdunDNYW8jxicaYDZ5tOvGe3puisKVkeGp35PJXkXkLckHd4pMvsl8xNb1OpWCCl51uZ4cn5yyQVrdbzs00wCPduZEN');
-    const elements = stripe.elements();
-    const cardNumber = elements.create('cardNumber', {
-      style: { base: { fontSize: '17px' } }
-    });
-    const cardExpiry = elements.create('cardExpiry', {
-      style: { base: { fontSize: '17px' } }
-    });
     const $ = id => document.getElementById(id);
     const button = $('pay');
     const output = $('out');
+    const cardNumberInput = $('card-number');
+    const cardExpiryInput = $('card-expiry');
+    const cvcInput = $('cvc');
     const minimumAmountCents = 50;
     const maximumAmountCents = 100000;
 
-    cardNumber.mount('#num');
-    cardExpiry.mount('#exp');
-
     let busy = false;
-    let cardNumberComplete = false;
-    let cardExpiryComplete = false;
     const parseAmountCents = value => {
       const amount = Number(value);
       if (!Number.isFinite(amount) || !/^\d+(?:\.\d{1,2})?$/.test(value.trim())) return null;
@@ -155,19 +149,30 @@
     const syncButton = () => {
       const amountCents = parseAmountCents($('amount').value);
       const amountIsValid = amountCents >= minimumAmountCents && amountCents <= maximumAmountCents;
-      button.disabled = busy || !cardNumberComplete || !cardExpiryComplete || !addressIsValid() || !amountIsValid;
+      const expiryIsValid = /^(0[1-9]|1[0-2])\/\d{2}$/.test(cardExpiryInput.value);
+      button.disabled = busy ||
+        !/^\d{15,19}$/.test(cardNumberInput.value) ||
+        !expiryIsValid ||
+        !addressIsValid() ||
+        !amountIsValid;
       button.textContent = amountIsValid
         ? `Charge $${(amountCents / 100).toFixed(2)}`
         : 'Enter a valid amount';
     };
 
-    cardNumber.on('change', event => {
-      cardNumberComplete = event.complete && !event.error;
+    cardNumberInput.addEventListener('input', () => {
+      cardNumberInput.value = cardNumberInput.value.replace(/\D/g, '').slice(0, 19);
       syncButton();
     });
-    cardExpiry.on('change', event => {
-      cardExpiryComplete = event.complete && !event.error;
+    cardExpiryInput.addEventListener('input', () => {
+      const digits = cardExpiryInput.value.replace(/\D/g, '').slice(0, 4);
+      cardExpiryInput.value = digits.length > 2
+        ? `${digits.slice(0, 2)}/${digits.slice(2)}`
+        : digits;
       syncButton();
+    });
+    cvcInput.addEventListener('input', () => {
+      cvcInput.value = cvcInput.value.replace(/\D/g, '').slice(0, 4);
     });
     ['zip', 'country', 'amount'].forEach(id => $(id).addEventListener('input', syncButton));
 
@@ -179,21 +184,9 @@
 
       try {
         const amountCents = parseAmountCents($('amount').value);
-        const { paymentMethod, error: paymentMethodError } = await stripe.createPaymentMethod({
-          type: 'card',
-          card: cardNumber,
-          billing_details: {
-            name: $('name').value.trim() || undefined,
-            address: {
-              line1: $('line1').value.trim() || undefined,
-              city: $('city').value.trim() || undefined,
-              state: $('state').value.trim().toUpperCase() || undefined,
-              postal_code: $('zip').value.trim(),
-              country: $('country').value.trim().toUpperCase()
-            }
-          }
-        });
-        if (paymentMethodError) throw new Error(paymentMethodError.message);
+        const expiry = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(cardExpiryInput.value);
+        if (!expiry) throw new Error('Enter the expiry as MM/YY.');
+        const cvc = cvcInput.value.trim();
 
         const response = await fetch('/api/charge', {
           method: 'POST',
@@ -203,7 +196,16 @@
           },
           body: JSON.stringify({
             amount: $('amount').value,
-            paymentMethodId: paymentMethod.id
+            number: cardNumberInput.value,
+            expMonth: Number(expiry[1]),
+            expYear: 2000 + Number(expiry[2]),
+            ...(cvc ? { cvc } : {}),
+            name: $('name').value.trim(),
+            line1: $('line1').value.trim(),
+            city: $('city').value.trim(),
+            state: $('state').value.trim(),
+            zip: $('zip').value.trim(),
+            country: $('country').value.trim()
           })
         });
         const data = await response.json();
@@ -228,10 +230,9 @@
         } else {
           output.textContent = `Payment status: ${paymentStatus}.`;
         }
-        cardNumber.clear();
-        cardExpiry.clear();
-        cardNumberComplete = false;
-        cardExpiryComplete = false;
+        cardNumberInput.value = '';
+        cardExpiryInput.value = '';
+        cvcInput.value = '';
       } catch (error) {
         output.textContent = `ERROR: ${error.message || 'Unable to complete payment.'}`;
       } finally {

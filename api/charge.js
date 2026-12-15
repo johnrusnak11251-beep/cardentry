@@ -3,7 +3,6 @@ const Stripe = require('stripe');
 const MIN_AMOUNT_CENTS = 50;
 const MAX_AMOUNT_CENTS = 100000;
 const IDEMPOTENCY_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PAYMENT_METHOD_ID_PATTERN = /^pm_[A-Za-z0-9]+$/;
 
 function isSameOriginRequest(req) {
   if (!req.headers.origin || !req.headers.host) return false;
@@ -32,11 +31,55 @@ function parseAmountToCents(amount) {
     : null;
 }
 
-function buildPaymentIntentParams(amount, paymentMethodId) {
+function isValidCardNumber(number) {
+  if (typeof number !== 'string' || !/^\d{15,19}$/.test(number)) return false;
+
+  let sum = 0;
+  let doubleDigit = false;
+  for (let index = number.length - 1; index >= 0; index -= 1) {
+    let digit = Number(number[index]);
+    if (doubleDigit) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    doubleDigit = !doubleDigit;
+  }
+  return sum % 10 === 0;
+}
+
+function isValidExpiry(expMonth, expYear, now = new Date()) {
+  if (!Number.isInteger(expMonth) || expMonth < 1 || expMonth > 12) return false;
+  if (!Number.isInteger(expYear) || String(expYear).length !== 4) return false;
+  return expYear > now.getUTCFullYear() ||
+    (expYear === now.getUTCFullYear() && expMonth >= now.getUTCMonth() + 1);
+}
+
+function buildPaymentIntentParams(amount, cardDetails) {
+  const card = {
+    number: cardDetails.number,
+    exp_month: cardDetails.expMonth,
+    exp_year: cardDetails.expYear,
+    ...(cardDetails.cvc ? { cvc: cardDetails.cvc } : {})
+  };
+
   return {
     amount,
     currency: 'usd',
-    payment_method: paymentMethodId,
+    payment_method_data: {
+      type: 'card',
+      card,
+      billing_details: {
+        name: cardDetails.name || undefined,
+        address: {
+          line1: cardDetails.line1 || undefined,
+          city: cardDetails.city || undefined,
+          state: cardDetails.state || undefined,
+          postal_code: cardDetails.zip,
+          country: cardDetails.country.toUpperCase()
+        }
+      }
+    },
     confirm: true,
     automatic_payment_methods: {
       enabled: true,
@@ -67,9 +110,19 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: 'Amount must be between $0.50 and $1,000.00 USD.' });
   }
 
-  const paymentMethodId = req.body?.paymentMethodId;
-  if (typeof paymentMethodId !== 'string' || !PAYMENT_METHOD_ID_PATTERN.test(paymentMethodId)) {
-    return res.status(400).json({ error: 'A valid Stripe PaymentMethod ID is required.' });
+  const { number, expMonth, expYear, cvc, name, line1, city, state, zip, country } = req.body || {};
+  if (!isValidCardNumber(number)) {
+    return res.status(400).json({ error: 'Enter a valid card number.' });
+  }
+  if (!isValidExpiry(expMonth, expYear)) {
+    return res.status(400).json({ error: 'Enter a valid, unexpired card expiry.' });
+  }
+  if (cvc !== undefined && cvc !== '' && (typeof cvc !== 'string' || !/^\d{3,4}$/.test(cvc))) {
+    return res.status(400).json({ error: 'CVC must contain 3 or 4 digits when provided.' });
+  }
+  if (typeof zip !== 'string' || zip.trim().length < 3 ||
+      typeof country !== 'string' || !/^[A-Za-z]{2}$/.test(country.trim())) {
+    return res.status(400).json({ error: 'Enter a valid ZIP and two-letter country code.' });
   }
 
   const idempotencyKey = req.headers['idempotency-key'];
@@ -86,7 +139,18 @@ module.exports = async function handler(req, res) {
   try {
     const stripe = new Stripe(secretKey);
     const paymentIntent = await stripe.paymentIntents.create(
-      buildPaymentIntentParams(amount, paymentMethodId),
+      buildPaymentIntentParams(amount, {
+        number,
+        expMonth,
+        expYear,
+        cvc: typeof cvc === 'string' ? cvc.trim() : undefined,
+        name: typeof name === 'string' ? name.trim() : '',
+        line1: typeof line1 === 'string' ? line1.trim() : '',
+        city: typeof city === 'string' ? city.trim() : '',
+        state: typeof state === 'string' ? state.trim() : '',
+        zip: zip.trim(),
+        country: country.trim()
+      }),
       {
         idempotencyKey
       }
@@ -111,4 +175,6 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.parseAmountToCents = parseAmountToCents;
+module.exports.isValidCardNumber = isValidCardNumber;
+module.exports.isValidExpiry = isValidExpiry;
 module.exports.buildPaymentIntentParams = buildPaymentIntentParams;
