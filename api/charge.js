@@ -37,7 +37,8 @@ function buildPaymentIntentParams(amount, paymentMethodId) {
     amount,
     currency: 'usd',
     payment_method: paymentMethodId,
-    confirm: true
+    confirm: true,
+    return_url: 'https://cardentry-peach.vercel.app/'
   };
 }
 
@@ -93,8 +94,15 @@ module.exports = async function handler(req, res) {
       error: paymentIntent.last_payment_error?.message
     });
   } catch (error) {
-    console.error('Unable to create Stripe PaymentIntent:', error.type || error.name);
-    return res.status(502).json({ error: 'Unable to start payment. Please try again.' });
+    console.error('Unable to create Stripe PaymentIntent:', {
+      type: error.type,
+      code: error.code,
+      message: error.message
+    });
+    return res.status(502).json({
+      error: error.message,
+      ...(error.code ? { code: error.code } : {})
+    });
   }
 };
 
